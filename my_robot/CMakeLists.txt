@@ -1,7 +1,13 @@
 cmake_minimum_required(VERSION 3.0.2)
 project(my_robot)
+
 find_package(catkin REQUIRED)
-catkin_package(
+
+catkin_package()
+
+install(DIRECTORY launch meshes sdf urdf worlds
+  DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}
 )
-include_directories(
+install(FILES config.rviz
+  DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}
 )
