@@ -1,79 +1,85 @@
+// process_image: looks for a white ball in the camera image and asks
+// drive_bot (through the /ball_chaser/command_robot service) to turn
+// towards it, drive at it, or stop when it is out of sight.
 #include <ros/ros.h>
-#include <stdlib.h>
 #include <sensor_msgs/Image.h>
+#include <sensor_msgs/image_encodings.h>
+
 #include "ball_chaser/DriveToTarget.h"
+#include "ball_chaser/ball_detection.h"
 
-ros::ServiceClient srv_client;
-
-typedef struct {
-    int height = -1;
-    int step = -1;
-} Pixel;
-
-void drive_robot(float lin_x, float ang_z)
+namespace
 {
-    ball_chaser::DriveToTarget srv;
-    srv.request.linear_x = lin_x;
-    srv.request.angular_z = ang_z;
+ros::ServiceClient client;
+double linear_speed = 0.5;
+double angular_speed = 0.2;
 
-    if (!srv_client.call(srv)) {
-        ROS_ERROR("Failed to call service");
-    }
+// The last command drive_bot accepted, so a still scene doesn't call the
+// service 30 times a second with the same numbers.
+bool have_last = false;
+ball_chaser::Command last;
+
+void driveRobot(const ball_chaser::Command& cmd)
+{
+  if (have_last && cmd.linear_x == last.linear_x && cmd.angular_z == last.angular_z)
+    return;
+
+  ball_chaser::DriveToTarget srv;
+  srv.request.linear_x = cmd.linear_x;
+  srv.request.angular_z = cmd.angular_z;
+  if (!client.call(srv))
+  {
+    ROS_ERROR("Failed to call service %s", client.getService().c_str());
+    return;  // try again on the next frame
+  }
+  last = cmd;
+  have_last = true;
 }
 
-void imageProcessCallback(const sensor_msgs::Image img)
+void processImageCallback(const sensor_msgs::ImageConstPtr& img)
 {
-    Pixel white_pixel;
+  namespace enc = sensor_msgs::image_encodings;
+  if (img->encoding != enc::RGB8 && img->encoding != enc::BGR8)
+  {
+    ROS_ERROR_THROTTLE(5.0, "Expected rgb8 or bgr8 image, got %s: stopping", img->encoding.c_str());
+    driveRobot({});
+    return;
+  }
+  if (img->step < img->width * 3 || img->data.size() < static_cast<std::size_t>(img->step) * img->height)
+  {
+    ROS_ERROR_THROTTLE(5.0, "Malformed image (step %u, width %u, %zu bytes): stopping", img->step, img->width,
+                       img->data.size());
+    driveRobot({});
+    return;
+  }
 
-    // Detect white pixel
-    for (std::size_t i = 0 ; i < img.height * img.step ; i++)
-    {
-        if (img.data[i] == 255) 
-        {
-            white_pixel.height = i / img.step;
-            white_pixel.step = i % img.step;
-            break;
-        }
-    }
+  const ball_chaser::Detection ball = ball_chaser::findWhite(img->data.data(), img->height, img->width, img->step);
+  const ball_chaser::Region region = ball_chaser::regionOf(ball, img->width);
 
-    // Define area of white pixel
-    float lin_x = .0;
-    float ang_z = .0;
+  if (region == ball_chaser::Region::None)
+    ROS_INFO_THROTTLE(2.0, "White ball out of sight: stopping");
+  else
+    ROS_INFO_THROTTLE(2.0, "White ball at column %.0f of %u (%zu px): driving towards it", ball.column, img->width,
+                      ball.pixels);
 
-    if (white_pixel.step < img.step * .3 && white_pixel.step != -1)
-    {
-        ang_z = 0.2;
-    } else if (white_pixel.step > img.step * .7 && white_pixel.step != -1)
-    {
-        ang_z = -0.2;
-    } else if (white_pixel.step >= img.step * .3 && white_pixel.step <= img.step * .7 && white_pixel.step != -1)
-    {
-        lin_x = 0.5;
-    }
-
-    if (white_pixel.step != -1) {
-        ROS_INFO_STREAM("White Ball detected, driving towards it...");
-    } else {
-        ROS_INFO_STREAM("White Ball out of sight, stopping the robot.");
-        ang_z = 0.0;
-        lin_x = 0.0;
-    }
-
-    // send driving request to robot
-    drive_robot(lin_x, ang_z);
+  driveRobot(ball_chaser::commandFor(region, linear_speed, angular_speed));
 }
+}  // namespace
 
-
-
-int main(int argc, char** argv) 
+int main(int argc, char** argv)
 {
-    ros::init(argc, argv, "process_image");
-    ros::NodeHandle nh;
+  ros::init(argc, argv, "process_image");
+  ros::NodeHandle nh;
+  ros::NodeHandle pnh("~");
+  pnh.param("linear_speed", linear_speed, linear_speed);
+  pnh.param("angular_speed", angular_speed, angular_speed);
 
-    srv_client = nh.serviceClient<ball_chaser::DriveToTarget>("/ball_chaser/command_robot");
+  const std::string service = "/ball_chaser/command_robot";
+  ROS_INFO("Waiting for %s", service.c_str());
+  ros::service::waitForService(service);
+  client = nh.serviceClient<ball_chaser::DriveToTarget>(service);
 
-    ros::Subscriber imSub = nh.subscribe("/camera/rgb/image_raw", 10, imageProcessCallback);
-    ros::spin();
-
-    return 0;
+  ros::Subscriber sub = nh.subscribe("/camera/rgb/image_raw", 1, processImageCallback);
+  ros::spin();
+  return 0;
 }

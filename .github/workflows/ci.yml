@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  catkin:
+    runs-on: ubuntu-latest
+    container: ros:noetic-ros-base
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: catkin_ws/src/chase-it
+
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          rosdep update --rosdistro noetic
+          # Build and test deps only: the exec deps (Gazebo, RViz) are not needed to compile.
+          rosdep install --from-paths catkin_ws/src --ignore-src -y \
+            -t buildtool -t build -t build_export -t test
+          apt-get install -y --no-install-recommends ros-noetic-xacro liburdfdom-tools
+
+      - name: Build
+        working-directory: catkin_ws
+        run: |
+          source /opt/ros/noetic/setup.bash
+          catkin_make -DCMAKE_BUILD_TYPE=Release
+
+      - name: Unit tests
+        working-directory: catkin_ws
+        run: |
+          source devel/setup.bash
+          catkin_make run_tests
+          catkin_test_results build/test_results
+
+      - name: Check the robot description
+        working-directory: catkin_ws
+        run: |
+          source devel/setup.bash
+          xacro src/chase-it/my_robot/urdf/my_robot.xacro > /tmp/my_robot.urdf
+          check_urdf /tmp/my_robot.urdf
