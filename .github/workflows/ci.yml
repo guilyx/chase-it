@@ -24,7 +24,8 @@ jobs:
           rm -f /etc/apt/sources.list.d/ros*.list
           apt-get update
           apt-get install -y --no-install-recommends curl ca-certificates
-          curl -fsSL https://raw.githubusercontent.com/ros/rosdistro/master/ros.key \
+          # Key F42ED6FBAB17C654 is the one packages.ros.org signs focal with.
+          curl -fsSL "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xF42ED6FBAB17C654" \
             -o /usr/share/keyrings/ros-archive-keyring.asc
           echo "deb [signed-by=/usr/share/keyrings/ros-archive-keyring.asc] http://packages.ros.org/ros/ubuntu focal main" \
             > /etc/apt/sources.list.d/ros1.list
