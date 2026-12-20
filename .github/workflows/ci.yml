@@ -19,14 +19,16 @@ jobs:
 
       - name: Install build dependencies
         run: |
-          grep -rh '^deb' /etc/apt/sources.list.d/ || true
-          # Noetic is end-of-life: the image's apt source is snapshots.ros.org,
-          # which can refuse requests. Fall back to packages.ros.org.
-          if ! apt-get update; then
-            echo "::warning::ROS snapshot repo refused, trying packages.ros.org"
-            sed -i 's#http://snapshots.ros.org/noetic/final/ubuntu#http://packages.ros.org/ros/ubuntu#' /etc/apt/sources.list.d/*.list
-            apt-get update
-          fi
+          # Noetic is end-of-life. The image points apt at snapshots.ros.org,
+          # which refuses requests (403), so use packages.ros.org instead.
+          rm -f /etc/apt/sources.list.d/ros*.list
+          apt-get update
+          apt-get install -y --no-install-recommends curl ca-certificates
+          curl -fsSL https://raw.githubusercontent.com/ros/rosdistro/master/ros.key \
+            -o /usr/share/keyrings/ros-archive-keyring.asc
+          echo "deb [signed-by=/usr/share/keyrings/ros-archive-keyring.asc] http://packages.ros.org/ros/ubuntu focal main" \
+            > /etc/apt/sources.list.d/ros1.list
+          apt-get update
           rosdep update --rosdistro noetic --include-eol-distros
           # Build and test deps only: the exec deps (Gazebo, RViz) are not needed to compile.
           rosdep install --from-paths catkin_ws/src --ignore-src -y \
